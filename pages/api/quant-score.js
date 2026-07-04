@@ -1,5 +1,8 @@
 import { EMPTY_METRICS, round3, defaultMetricSources } from '../../lib/quantScore';
 import { resolveStockQuery } from '../../lib/symbolResolver';
+import { finalizeStockContextDescription } from '../../lib/stockDescription';
+
+export const config = { maxDuration: 30 };
 
 const UA = { 'User-Agent': 'Mozilla/5.0' };
 const NAVER = { ...UA, Accept: 'application/json' };
@@ -140,8 +143,9 @@ async function fetchNaverStockContext(code) {
 }
 
 async function buildStockContext(resolved, momentum) {
+  let ctx;
   if (resolved.market === 'kr') {
-    const ctx = await fetchNaverStockContext(resolved.code);
+    ctx = await fetchNaverStockContext(resolved.code);
     if (!ctx) return null;
     const adrSym = KR_ADR[resolved.code];
     if (adrSym) {
@@ -154,12 +158,14 @@ async function buildStockContext(resolved, momentum) {
         if (!ctx.analystNotes.length && yahoo.analystNotes.length) {
           ctx.analystNotes = yahoo.analystNotes;
         }
+        if (!ctx.targetMean && yahoo.targetMean) ctx.targetMean = yahoo.targetMean;
       }
     }
-    return ctx;
+  } else {
+    const sym = momentum.yahooSym || resolved.yahooCandidates?.[0];
+    ctx = await fetchYahooStockContext(sym);
   }
-  const sym = momentum.yahooSym || resolved.yahooCandidates?.[0];
-  return fetchYahooStockContext(sym);
+  return finalizeStockContextDescription(ctx, resolved);
 }
 
 async function yahooChart(yahooSym, range = '1y') {

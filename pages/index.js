@@ -1172,9 +1172,6 @@ function StockContextBlock({ ctx }) {
       {desc && (
         <div style={{ color: '#cbd5e1', fontSize: 10, marginBottom: 8 }}>
           {desc}
-          {ctx.descriptionLang === 'en' && (
-            <span style={{ color: '#64748b', marginLeft: 4, fontSize: 9 }}>· Yahoo 영문 요약</span>
-          )}
         </div>
       )}
       {(tgt || cur) && (
