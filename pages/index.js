@@ -2150,8 +2150,28 @@ export default function Dashboard() {
     { label:'나스닥100 (QQQ)', val:s.nasdaq, chg:s.nasdaqChg, chartUrl: CHART.yahoo('QQQ') },
     { label:'S&P 500 (SPY)', val:s.sp500, chg:s.sp500Chg, chartUrl: CHART.yahoo('SPY') },
     { label:'필라델피아 반도체', val:s.sox, chg:s.soxChg, chartUrl: CHART.yahoo('SOXX') },
+    {
+      label: 'KOSPI200 야간선물',
+      val: s.kospiNight,
+      chg: s.kospiNightChg,
+      digits: 2,
+      hint: s.kospiNightLabel,
+      sourceLabel: s.kospiNightSession === 'night'
+        ? (s.kospiNightSource?.includes('k2fa')
+          ? 'K2FA001.N'
+          : s.kospiNightSource?.includes('tradingview')
+            ? 'TradingView K2I1!'
+            : '네이버 야간')
+        : s.kospiNightSession === 'tv-closed'
+          ? 'TradingView K2I1! · 주간 장'
+          : s.kospiNightSession === 'day-fallback'
+            ? '주간 장 · 주간 선물'
+            : null,
+      chartUrl: CHART.naverNightFut(),
+    },
     { label:'CBOE VIX (공포지수)', val:s.vix, chg:s.vixChg, digits:2, prefix:'', labelColor:'#fb923c', chartUrl: CHART.yahoo('%5EVIX') },
     { label:'국제유가 WTI', val:s.wti, chg:s.wtiChg, digits:2, prefix:'$', labelColor:'#f59e0b', chartUrl: CHART.yahoo('CL=F') },
+    { label:'비트코인 (BTC)', val:s.btc, chg:s.btcChg, digits:0, prefix:'$', labelColor:'#fbbf24', chartUrl: CHART.yahoo('BTC-USD') },
     { label:'원/달러 환율', val:s.usdkrw, chg:s.usdkrwChg, digits:1, prefix:'₩', labelColor:'#2dd4bf', chartUrl: CHART.naverFx() },
   ];
 
@@ -2178,7 +2198,7 @@ export default function Dashboard() {
         @keyframes spin{from{transform:rotate(0deg)}to{transform:rotate(360deg)}}
         .apexcharts-tooltip{background:#111e31!important;border:1px solid #1e3656!important;color:#fff!important}
         .grid4{display:grid;grid-template-columns:repeat(5,1fr);gap:10px}
-        .ticker-board{display:grid;grid-template-columns:repeat(6,1fr);gap:6px;margin-bottom:10px}
+        .ticker-board{display:grid;grid-template-columns:repeat(8,1fr);gap:6px;margin-bottom:10px}
         .intraday-cluster{margin-bottom:10px}
         @media(max-width:1100px){
           .grid4{grid-template-columns:repeat(4,1fr)!important}

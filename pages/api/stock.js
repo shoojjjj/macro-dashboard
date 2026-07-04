@@ -1,7 +1,7 @@
 import { getMergedWatchlistKR, getMergedWatchlistUS } from '../../lib/watchlist';
 
 const US_SYMBOLS = [
-  'QQQ', 'SPY', 'SOXX', '%5EVIX', 'NQ=F', 'ES=F', 'CL=F', 'USDKRW=X', 'NVDA',
+  'QQQ', 'SPY', 'SOXX', '%5EVIX', 'NQ=F', 'ES=F', 'CL=F', 'BTC-USD', 'USDKRW=X', 'NVDA',
   'AVGO', 'AMD', 'QCOM', 'MU', 'INTC', 'MRVL', 'TXN', 'AMAT', 'LRCX',
   'AAPL', 'MSFT', 'AMZN', 'GOOGL', 'META', 'ORCL', 'CRM', 'ADBE',
   'TSLA', 'GM', 'F', 'STLA', 'RIVN',
@@ -613,6 +613,7 @@ export default async function handler(req, res) {
       samsung: krMap['005930']?.price, samsungChg: krMap['005930']?.chg,
       hynix: krMap['000660']?.price, hynixChg: krMap['000660']?.chg,
       wti: g('CL=F').price, wtiChg: g('CL=F').chg,
+      btc: g('BTC-USD').price, btcChg: g('BTC-USD').chg,
       usdkrw: g('USDKRW=X').price, usdkrwChg: g('USDKRW=X').chg,
       vix: g('%5EVIX').price, vixChg: g('%5EVIX').chg,
       kospi200: kospi200?.price ?? null,
