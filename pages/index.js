@@ -1125,6 +1125,100 @@ function ScoreBar({ score, max = 100 }) {
   );
 }
 
+const RECOMMEND_KO = {
+  strong_buy: '적극매수',
+  buy: '매수',
+  hold: '보유',
+  underperform: '언더퍼폼',
+  sell: '매도',
+};
+
+function formatContextPrice(value, currency) {
+  if (value == null || !Number.isFinite(value)) return null;
+  if (currency === 'KRW') return `₩${Math.round(value).toLocaleString('ko-KR')}`;
+  return `$${Number(value).toLocaleString('en-US', { maximumFractionDigits: 2 })}`;
+}
+
+function StockContextBlock({ ctx }) {
+  if (!ctx) return null;
+  const cur = formatContextPrice(ctx.currentPrice, ctx.currency);
+  const tgt = formatContextPrice(ctx.targetMean, ctx.currency);
+  const upside = ctx.upsidePct != null
+    ? `${ctx.upsidePct >= 0 ? '+' : ''}${ctx.upsidePct}%`
+    : null;
+  const desc = ctx.description
+    ? (ctx.description.length > 320 ? `${ctx.description.slice(0, 320)}…` : ctx.description)
+    : null;
+
+  return (
+    <div style={{
+      background: '#0a121f',
+      border: '1px solid #1e293b',
+      borderRadius: 8,
+      padding: '10px 12px',
+      marginBottom: 10,
+      fontSize: 11,
+      lineHeight: 1.55,
+      fontFamily: 'Pretendard',
+    }}>
+      <div style={{ fontWeight: 800, color: '#f1f5f9', marginBottom: 6 }}>
+        {ctx.companyName}
+        {ctx.ticker && (
+          <span style={{ color: '#64748b', fontWeight: 600, marginLeft: 6 }}>
+            ({ctx.ticker})
+          </span>
+        )}
+      </div>
+      {desc && (
+        <div style={{ color: '#cbd5e1', fontSize: 10, marginBottom: 8 }}>
+          {desc}
+          {ctx.descriptionLang === 'en' && (
+            <span style={{ color: '#64748b', marginLeft: 4, fontSize: 9 }}>· Yahoo 영문 요약</span>
+          )}
+        </div>
+      )}
+      {(tgt || cur) && (
+        <div style={{ fontSize: 10, marginBottom: ctx.analystNotes?.length ? 8 : 0, color: '#e2e8f0' }}>
+          <span style={{ color: '#94a3b8' }}>목표주가 </span>
+          <strong style={{ color: '#f8fafc' }}>{tgt ?? '—'}</strong>
+          {cur && (
+            <>
+              <span style={{ color: '#475569', margin: '0 6px' }}>·</span>
+              <span style={{ color: '#94a3b8' }}>현재 </span>
+              <strong style={{ color: '#f8fafc' }}>{cur}</strong>
+            </>
+          )}
+          {upside && (
+            <span style={{
+              marginLeft: 8,
+              fontWeight: 700,
+              color: ctx.upsidePct >= 0 ? '#f87171' : '#34d399',
+            }}>
+              ({upside})
+            </span>
+          )}
+          {ctx.recommendation && (
+            <span style={{ marginLeft: 8, color: '#93c5fd', fontSize: 9 }}>
+              {RECOMMEND_KO[ctx.recommendation] ?? ctx.recommendation}
+              {ctx.analystCount ? ` · ${ctx.analystCount}명` : ''}
+            </span>
+          )}
+        </div>
+      )}
+      {ctx.analystNotes?.length > 0 && (
+        <>
+          <div style={{ fontWeight: 700, fontSize: 10, color: '#bae6fd', marginBottom: 4 }}>애널리스트 의견</div>
+          {ctx.analystNotes.map((note) => (
+            <div key={note} style={{ fontSize: 10, color: '#e2e8f0', marginBottom: 3 }}>
+              {note}
+            </div>
+          ))}
+        </>
+      )}
+    </div>
+  );
+}
+
 function QuantReportView({ data }) {
   if (!data) return null;
   return (
@@ -1418,6 +1512,7 @@ function QuantScorePanel({ watchlistKr, watchlistUs, onWatchlistChange }) {
   const [metricPeriods, setMetricPeriods] = useState({});
   const [market, setMarket] = useState('us');
   const [reportData, setReportData] = useState(null);
+  const [stockContext, setStockContext] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [adminPin, setAdminPin] = useState('');
@@ -1432,6 +1527,7 @@ function QuantScorePanel({ watchlistKr, watchlistUs, onWatchlistChange }) {
   const resetScoreView = useCallback(() => {
     setExpanded(false);
     setReportData(null);
+    setStockContext(null);
     setResolvedMeta(null);
     setSources([]);
     setMetricPeriods({});
@@ -1531,6 +1627,7 @@ function QuantScorePanel({ watchlistKr, watchlistUs, onWatchlistChange }) {
         setSources(d.sources || []);
         setMetricSources(d.metricSources || {});
         setMetricPeriods(d.metricPeriods || {});
+        setStockContext(d.stockContext || null);
         setMarket(d.resolved?.market || 'us');
         setExpanded(true);
         runScore(d.resolved?.label || query, d.metrics, { market: d.resolved?.market, metricSources: d.metricSources });
@@ -1736,6 +1833,8 @@ function QuantScorePanel({ watchlistKr, watchlistUs, onWatchlistChange }) {
           </select>
         </label>
       </div>
+
+      {stockContext && <StockContextBlock ctx={stockContext} />}
 
       {reportData && <QuantReportView data={reportData} />}
 

@@ -19,9 +19,15 @@ async function yahooAuth() {
 }
 
 async function yahooQuoteSummary(yahooSym) {
+  return yahooQuoteSummaryModules(
+    yahooSym,
+    'financialData,defaultKeyStatistics,earningsTrend,incomeStatementHistory',
+  );
+}
+
+async function yahooQuoteSummaryModules(yahooSym, modules) {
   try {
     const { cookie, crumb } = await yahooAuth();
-    const modules = 'financialData,defaultKeyStatistics,earningsTrend,incomeStatementHistory';
     const url = `https://query1.finance.yahoo.com/v10/finance/quoteSummary/${encodeURIComponent(yahooSym)}?modules=${modules}&crumb=${encodeURIComponent(crumb)}`;
     const r = await fetch(url, { headers: { ...UA, Cookie: cookie } });
     if (!r.ok) return null;
@@ -30,6 +36,130 @@ async function yahooQuoteSummary(yahooSym) {
   } catch {
     return null;
   }
+}
+
+function pickYahooRaw(v) {
+  if (v == null) return null;
+  if (typeof v === 'number' && Number.isFinite(v)) return v;
+  if (v.raw != null && Number.isFinite(v.raw)) return v.raw;
+  return parseNum(v.fmt);
+}
+
+function formatUpgradeNote(u) {
+  const firm = u.firm || '애널리스트';
+  const cur = u.currentPriceTarget;
+  const prev = u.priorPriceTarget;
+  if (cur != null && prev != null && u.priceTargetAction) {
+    const verb = u.priceTargetAction === 'Lowers'
+      ? '하향'
+      : u.priceTargetAction === 'Raises'
+        ? '상향'
+        : '조정';
+    return `${firm}는 목표주가를 $${prev}에서 $${cur}로 ${verb} 조정했습니다.`;
+  }
+  if (u.toGrade) {
+    return `${firm}: ${u.fromGrade || '—'} → ${u.toGrade}`;
+  }
+  return null;
+}
+
+async function fetchYahooStockContext(yahooSym) {
+  if (!yahooSym) return null;
+  const summary = await yahooQuoteSummaryModules(
+    yahooSym,
+    'assetProfile,financialData,price,upgradeDowngradeHistory,summaryProfile',
+  );
+  if (!summary) return null;
+
+  const profile = summary.assetProfile ?? {};
+  const fin = summary.financialData ?? {};
+  const price = summary.price ?? {};
+  const currentPrice = pickYahooRaw(fin.currentPrice) ?? pickYahooRaw(price.regularMarketPrice);
+  const targetMean = pickYahooRaw(fin.targetMeanPrice) ?? pickYahooRaw(fin.targetMedianPrice);
+  const upsidePct = currentPrice && targetMean
+    ? ((targetMean - currentPrice) / currentPrice) * 100
+    : null;
+
+  const analystNotes = (summary.upgradeDowngradeHistory?.history ?? [])
+    .slice(0, 2)
+    .map(formatUpgradeNote)
+    .filter(Boolean);
+
+  return {
+    companyName: summary.summaryProfile?.longName ?? profile.longName ?? yahooSym,
+    ticker: yahooSym,
+    description: profile.longBusinessSummary || null,
+    descriptionLang: 'en',
+    industry: profile.industry ?? null,
+    currentPrice,
+    targetMean,
+    targetHigh: pickYahooRaw(fin.targetHighPrice),
+    targetLow: pickYahooRaw(fin.targetLowPrice),
+    currency: fin.currency ?? price.currency ?? 'USD',
+    upsidePct: upsidePct != null ? round3(upsidePct) : null,
+    recommendation: fin.recommendationKey ?? null,
+    analystCount: pickYahooRaw(fin.numberOfAnalystOpinions),
+    analystNotes,
+  };
+}
+
+async function fetchNaverStockContext(code) {
+  try {
+    const integration = await fetch(`https://m.stock.naver.com/api/stock/${code}/integration`, { headers: NAVER })
+      .then((r) => (r.ok ? r.json() : null))
+      .catch(() => null);
+    if (!integration) return null;
+
+    const infoMap = Object.fromEntries((integration.totalInfos ?? []).map((x) => [x.code, x.value]));
+    const currentPrice = parseNum(String(infoMap.lastClosePrice || infoMap.openPrice || '').replace(/,/g, ''));
+    const targetMean = parseNum(String(integration.consensusInfo?.priceTargetMean || '').replace(/,/g, ''));
+    const upsidePct = currentPrice && targetMean
+      ? ((targetMean - currentPrice) / currentPrice) * 100
+      : null;
+
+    const analystNotes = (integration.researches ?? []).slice(0, 2).map((r) => `${r.bnm}: ${r.tit}`);
+
+    return {
+      companyName: integration.stockName ?? code,
+      ticker: code,
+      description: integration.description || null,
+      descriptionLang: 'ko',
+      industry: null,
+      currentPrice,
+      targetMean,
+      currency: 'KRW',
+      upsidePct: upsidePct != null ? round3(upsidePct) : null,
+      recommendation: integration.consensusInfo?.recommMean
+        ? `컨센 ${integration.consensusInfo.recommMean}/5`
+        : null,
+      analystNotes,
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function buildStockContext(resolved, momentum) {
+  if (resolved.market === 'kr') {
+    const ctx = await fetchNaverStockContext(resolved.code);
+    if (!ctx) return null;
+    const adrSym = KR_ADR[resolved.code];
+    if (adrSym) {
+      const yahoo = await fetchYahooStockContext(adrSym);
+      if (yahoo) {
+        if (!ctx.description && yahoo.description) {
+          ctx.description = yahoo.description;
+          ctx.descriptionLang = 'en';
+        }
+        if (!ctx.analystNotes.length && yahoo.analystNotes.length) {
+          ctx.analystNotes = yahoo.analystNotes;
+        }
+      }
+    }
+    return ctx;
+  }
+  const sym = momentum.yahooSym || resolved.yahooCandidates?.[0];
+  return fetchYahooStockContext(sym);
 }
 
 async function yahooChart(yahooSym, range = '1y') {
@@ -449,6 +579,8 @@ export default async function handler(req, res) {
       metricSources.revenueYoY = '네이버 · 연간 실적 · 성장 가중 15%';
     }
 
+    const stockContext = await buildStockContext(resolved, momentum);
+
     return res.status(200).json({
       resolved: {
         market: resolved.market,
@@ -459,6 +591,7 @@ export default async function handler(req, res) {
       metrics,
       metricSources,
       metricPeriods,
+      stockContext,
       sources: [...new Set(base.sources)],
       fetchedAt: new Date().toISOString(),
     });
