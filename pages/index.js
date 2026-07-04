@@ -276,6 +276,7 @@ const FLOW_LEGEND = [
   { label: '기관', color: FLOW_COL.institution },
   { label: '개인', color: FLOW_COL.individual },
 ];
+const FLOW_TABLE_CAP = 10;
 
 function FlowLegend() {
   return (
@@ -317,6 +318,7 @@ function sliceFlowHistory(history, granularity) {
 
 function InvestorFlowPanel({ title, flowData, chartUrl, chartId }) {
   const [granularity, setGranularity] = useState('minute');
+  const [expanded, setExpanded] = useState(false);
   const compact = useCompactMobile();
   const latest = flowData?.latest;
   const history = flowData?.history ?? [];
@@ -325,7 +327,10 @@ function InvestorFlowPanel({ title, flowData, chartUrl, chartId }) {
     if (compact && granularity === 'minute') rows = rows.slice(-24);
     return rows;
   }, [history, granularity, compact]);
-  const recentRows = [...displayHistory].reverse().slice(0, 6);
+  const tableRows = useMemo(
+    () => [...displayHistory].reverse().slice(0, FLOW_TABLE_CAP),
+    [displayHistory],
+  );
   const chartRef = useRef(null);
 
   useEffect(() => {
@@ -461,9 +466,9 @@ function InvestorFlowPanel({ title, flowData, chartUrl, chartId }) {
 
   return (
     <div
-      className="ticker-card card flow-panel"
-      onClick={() => window.open(chartUrl, '_blank', 'noopener,noreferrer')}
-      style={{ cursor: 'pointer' }}
+      className={`ticker-card card flow-panel${expanded ? ' flow-panel-expanded' : ''}`}
+      onClick={() => { if (history.length) setExpanded((v) => !v); }}
+      style={{ cursor: history.length ? 'pointer' : 'default' }}
     >
       <div className="flow-panel-head">
         <span style={{ fontSize: 11, fontWeight: 700, color: '#94a3b8' }}>{title} 수급</span>
@@ -471,18 +476,18 @@ function InvestorFlowPanel({ title, flowData, chartUrl, chartId }) {
           {latest?.time ? `${latest.time} 기준 · 누적` : '장중 데이터 대기'}
         </span>
       </div>
-      <div className="flow-summary">
-        {summary.map((r) => (
-          <div key={r.label} className="flow-sum-cell">
-            <div className="flow-sum-label">{r.label}</div>
-            <div className="flow-sum-val" style={{ color: flowColor(r.val) }}>
-              {fmtFlow(r.val)}
+
+      {!history.length ? (
+        <div className="flow-summary">
+          {summary.map((r) => (
+            <div key={r.label} className="flow-sum-cell">
+              <div className="flow-sum-label">{r.label}</div>
+              <div className="flow-sum-val" style={{ color: '#475569' }}>--</div>
+              <div className="flow-sum-unit">억</div>
             </div>
-            <div className="flow-sum-unit">억</div>
-          </div>
-        ))}
-      </div>
-      {history.length > 0 ? (
+          ))}
+        </div>
+      ) : (
         <>
           <div
             onClick={(e) => e.stopPropagation()}
@@ -498,30 +503,68 @@ function InvestorFlowPanel({ title, flowData, chartUrl, chartId }) {
             id={chartId}
             className="flow-chart-wrap"
             onClick={(e) => e.stopPropagation()}
-            style={{ marginBottom: 8 }}
+            style={{ marginBottom: expanded ? 8 : 4 }}
           />
-          <div style={{ fontSize: 9, fontWeight: 700, color: '#64748b', marginBottom: 4 }}>
-            {granularity === 'hour' ? '시간별' : '분별'} 누적 (억)
-          </div>
-          <div className="flow-table-wrap">
-          <div className="flow-table">
-            <span style={{ color: '#475569' }}>시간</span>
-            <span style={{ color: FLOW_COL.foreign, textAlign: 'right' }}>외국인</span>
-            <span style={{ color: FLOW_COL.institution, textAlign: 'right' }}>기관</span>
-            <span style={{ color: FLOW_COL.individual, textAlign: 'right' }}>개인</span>
-            {recentRows.map((row) => (
-              <Fragment key={row.time}>
-                <span style={{ color: '#94a3b8' }}>{row.time}</span>
-                <span style={{ color: flowColor(row.foreign), textAlign: 'right', fontWeight: 700 }}>{fmtFlow(row.foreign)}</span>
-                <span style={{ color: flowColor(row.institution), textAlign: 'right', fontWeight: 700 }}>{fmtFlow(row.institution)}</span>
-                <span style={{ color: flowColor(row.individual), textAlign: 'right', fontWeight: 700 }}>{fmtFlow(row.individual)}</span>
-              </Fragment>
-            ))}
-          </div>
-          </div>
+          {!expanded && (
+            <button
+              type="button"
+              className="flow-expand-hint"
+              onClick={(e) => { e.stopPropagation(); setExpanded(true); }}
+            >
+              ▾ {granularity === 'hour' ? '시간' : '분'}별 최근 {Math.min(tableRows.length, FLOW_TABLE_CAP)}건 보기
+            </button>
+          )}
+          {expanded && (
+            <div className="flow-detail" onClick={(e) => e.stopPropagation()}>
+              <div className="flow-summary flow-summary-expanded">
+                {summary.map((r) => (
+                  <div key={r.label} className="flow-sum-cell">
+                    <div className="flow-sum-label">{r.label}</div>
+                    <div className="flow-sum-val" style={{ color: flowColor(r.val) }}>
+                      {fmtFlow(r.val)}
+                    </div>
+                    <div className="flow-sum-unit">억</div>
+                  </div>
+                ))}
+              </div>
+              <div style={{ fontSize: 9, fontWeight: 700, color: '#64748b', marginBottom: 4 }}>
+                {granularity === 'hour' ? '시간별' : '분별'} 누적 (억) · 최근 {tableRows.length}건
+              </div>
+              <div className="flow-table-wrap">
+                <div className="flow-table">
+                  <span style={{ color: '#475569' }}>시간</span>
+                  <span style={{ color: FLOW_COL.foreign, textAlign: 'right' }}>외국인</span>
+                  <span style={{ color: FLOW_COL.institution, textAlign: 'right' }}>기관</span>
+                  <span style={{ color: FLOW_COL.individual, textAlign: 'right' }}>개인</span>
+                  {tableRows.map((row) => (
+                    <Fragment key={row.time}>
+                      <span style={{ color: '#94a3b8' }}>{row.time}</span>
+                      <span style={{ color: flowColor(row.foreign), textAlign: 'right', fontWeight: 700 }}>{fmtFlow(row.foreign)}</span>
+                      <span style={{ color: flowColor(row.institution), textAlign: 'right', fontWeight: 700 }}>{fmtFlow(row.institution)}</span>
+                      <span style={{ color: flowColor(row.individual), textAlign: 'right', fontWeight: 700 }}>{fmtFlow(row.individual)}</span>
+                    </Fragment>
+                  ))}
+                </div>
+              </div>
+              <button
+                type="button"
+                className="flow-collapse-btn"
+                onClick={(e) => { e.stopPropagation(); setExpanded(false); }}
+              >
+                접기 ▴
+              </button>
+            </div>
+          )}
         </>
-      ) : null}
-      <span style={{ fontSize: 9, color: '#334155', marginTop: 8, display: 'block' }}>클릭 → 네이버 상세</span>
+      )}
+
+      <button
+        type="button"
+        className="flow-naver-link"
+        onClick={(e) => { e.stopPropagation(); window.open(chartUrl, '_blank', 'noopener,noreferrer'); }}
+      >
+        네이버 상세 →
+      </button>
     </div>
   );
 }
@@ -2077,6 +2120,15 @@ export default function Dashboard() {
         .flow-gran-btns{display:flex;gap:4px;align-items:center;flex-shrink:0;margin-left:auto}
         .flow-table-wrap{overflow-x:auto;-webkit-overflow-scrolling:touch}
         .flow-table{display:grid;grid-template-columns:42px minmax(52px,1fr) minmax(52px,1fr) minmax(52px,1fr);gap:2px 6px;font-size:10px;font-family:Pretendard;min-width:100%}
+        .flow-expand-hint{margin-top:2px;width:100%;background:transparent;border:none;border-top:1px solid #1a2740;color:#64748b;font-size:8px;cursor:pointer;padding:6px 0 2px;font-family:Pretendard;text-align:center}
+        .flow-expand-hint:hover{color:#94a3b8}
+        .flow-detail{border-top:1px solid #1a2740;padding-top:8px;margin-top:2px}
+        .flow-summary-expanded{margin-bottom:8px}
+        .flow-collapse-btn{margin-top:6px;width:100%;background:transparent;border:none;color:#64748b;font-size:8px;cursor:pointer;padding:4px 0;font-family:Pretendard}
+        .flow-collapse-btn:hover{color:#94a3b8}
+        .flow-naver-link{margin-top:6px;background:transparent;border:none;color:#334155;font-size:8px;cursor:pointer;padding:0;font-family:Pretendard;text-align:left;display:block}
+        .flow-naver-link:hover{color:#64748b}
+        .flow-panel-expanded{border-color:rgba(59,130,246,0.35)}
         .ticker-card:hover{border-color:rgba(59,130,246,0.45);transform:translateY(-1px)}
         @media(max-width:1100px){.news-grid{grid-template-columns:repeat(3,1fr)}.heatmap-row{grid-template-columns:1fr}}
         @media(max-width:720px){.news-grid{grid-template-columns:repeat(2,1fr)}}
