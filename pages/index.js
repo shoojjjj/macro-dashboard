@@ -1289,10 +1289,13 @@ const EVENT_VISIBLE_CAP = 5;
 function EventRow({ ev }) {
   const isMacro = ev.category === '매크로';
   const isKr = ev.category === '국내이슈';
-  const noteShort = ev.note ? (ev.note.length > 28 ? `${ev.note.slice(0, 28)}…` : ev.note) : '';
+  const targetUrl = ev.previews?.[0]?.url || ev.detailUrl || null;
+  const noteText = ev.note || '';
+  const noteShort = noteText ? (noteText.length > 38 ? `${noteText.slice(0, 38)}…` : noteText) : '';
   return (
     <div
-      title={[ev.title, ev.note].filter(Boolean).join(' · ')}
+      title={[ev.title, ev.forecast?.summary || ev.note, ev.previews?.[0]?.title].filter(Boolean).join(' · ')}
+      onClick={() => targetUrl && window.open(targetUrl, '_blank', 'noopener,noreferrer')}
       style={{
         display: 'grid',
         gridTemplateColumns: '42px 1fr auto',
@@ -1301,6 +1304,7 @@ function EventRow({ ev }) {
         padding: '3px 0',
         borderBottom: '1px solid rgba(15,23,42,0.8)',
         lineHeight: 1.25,
+        cursor: targetUrl ? 'pointer' : 'default',
       }}
     >
       <span style={{ fontSize: 8, color: '#64748b', fontFamily: 'Pretendard' }}>
@@ -1308,7 +1312,7 @@ function EventRow({ ev }) {
       </span>
       <span style={{
         fontSize: 9,
-        color: '#e2e8f0',
+        color: targetUrl ? '#e2e8f0' : '#cbd5e1',
         fontWeight: 600,
         overflow: 'hidden',
         textOverflow: 'ellipsis',
@@ -1321,12 +1325,12 @@ function EventRow({ ev }) {
         <span style={{
           gridColumn: '2 / 4',
           fontSize: 7,
-          color: isMacro ? '#64748b' : isKr ? '#ca8a04' : '#7c6f9a',
+          color: isMacro ? '#64748b' : isKr ? '#ca8a04' : '#93c5fd',
           overflow: 'hidden',
           textOverflow: 'ellipsis',
           whiteSpace: 'nowrap',
         }}>
-          {noteShort}
+          {noteShort}{targetUrl ? ' ↗' : ''}
         </span>
       )}
     </div>
@@ -1444,6 +1448,12 @@ function EventTimelinePanel() {
     () => groupEventsByDate(events, rangeStart, periodDays).filter((d) => d.events.length > 0),
     [events, rangeStart, periodDays],
   );
+  const forecastEvents = useMemo(
+    () => events
+      .filter((ev) => ev.forecast?.summary || (ev.previews && ev.previews.length > 0))
+      .slice(0, 12),
+    [events],
+  );
   const totalEvents = events.length;
 
   return (
@@ -1477,18 +1487,138 @@ function EventTimelinePanel() {
       ) : totalEvents === 0 ? (
         <div style={{ fontSize: 11, color: '#64748b' }}>선택 기간 내 예정된 이벤트가 없습니다.</div>
       ) : (
-        <div
-          className="event-calendar-grid"
-          style={{
-            display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fill, minmax(148px, 1fr))',
-            gap: 6,
-          }}
-        >
-          {calendarDaysWithEvents.map((day) => (
-            <EventDayCard key={day.date} day={day} />
-          ))}
-        </div>
+        <>
+          <div
+            className="event-calendar-grid"
+            style={{
+              display: 'grid',
+              gridTemplateColumns: 'repeat(auto-fill, minmax(148px, 1fr))',
+              gap: 6,
+            }}
+          >
+            {calendarDaysWithEvents.map((day) => (
+              <EventDayCard key={day.date} day={day} />
+            ))}
+          </div>
+          {forecastEvents.length > 0 && (
+            <div style={{ marginTop: 12, paddingTop: 10, borderTop: '1px solid #1a2740' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8, flexWrap: 'wrap', gap: 6 }}>
+                <span style={{ fontSize: 10, fontWeight: 700, color: '#93c5fd' }}>
+                  🔮 다가오는 이벤트 예측 · 컨센서스 & 프리뷰
+                </span>
+                <span style={{ fontSize: 9, color: '#475569', fontFamily: 'Pretendard' }}>
+                  예상 EPS·성장률 및 예측 기사 클릭 시 원문 이동
+                </span>
+              </div>
+              <div
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))',
+                  gap: 8,
+                }}
+              >
+                {forecastEvents.map((ev) => {
+                  const primaryUrl = ev.previews?.[0]?.url || ev.detailUrl;
+                  const showDetailBadge = ev.detailUrl && ev.detailUrl !== primaryUrl;
+                  return (
+                    <div
+                      key={`fc-${eventDedupeKey(ev)}`}
+                      style={{
+                        background: '#0a121f',
+                        border: '1px solid #1a2740',
+                        borderRadius: 8,
+                        padding: '8px 10px',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 5,
+                      }}
+                    >
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+                          <span style={{ fontSize: 9, color: '#60a5fa', fontFamily: 'Pretendard', fontWeight: 700, flexShrink: 0 }}>
+                            {formatKstEventDate(ev.date)} {ev.timeKst ? ev.timeKst.slice(0, 5) : ''}
+                          </span>
+                          {primaryUrl ? (
+                            <a
+                              href={primaryUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              style={{
+                                fontSize: 11,
+                                fontWeight: 700,
+                                color: '#f1f5f9',
+                                textDecoration: 'none',
+                                overflow: 'hidden',
+                                textOverflow: 'ellipsis',
+                                whiteSpace: 'nowrap',
+                              }}
+                            >
+                              {ev.title} ↗
+                            </a>
+                          ) : (
+                            <span style={{ fontSize: 11, fontWeight: 700, color: '#f1f5f9' }}>{ev.title}</span>
+                          )}
+                        </div>
+                        {showDetailBadge && (
+                          <a
+                            href={ev.detailUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            style={{
+                              fontSize: 8,
+                              color: '#93c5fd',
+                              background: 'rgba(37,99,235,0.15)',
+                              border: '1px solid rgba(59,130,246,0.3)',
+                              borderRadius: 4,
+                              padding: '1px 5px',
+                              textDecoration: 'none',
+                              flexShrink: 0,
+                            }}
+                          >
+                            컨센 상세 ↗
+                          </a>
+                        )}
+                      </div>
+                      {ev.forecast?.summary && (
+                        <div style={{ fontSize: 10, color: '#cbd5e1', lineHeight: 1.4, fontFamily: 'Pretendard' }}>
+                          {ev.forecast.summary}
+                        </div>
+                      )}
+                      {ev.previews && ev.previews.length > 0 && (
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 3, paddingTop: 4, borderTop: '1px solid rgba(30,41,59,0.7)' }}>
+                          {ev.previews.map((art, idx) => (
+                            <a
+                              key={idx}
+                              href={art.url}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              style={{
+                                fontSize: 9,
+                                color: '#94a3b8',
+                                textDecoration: 'none',
+                                lineHeight: 1.35,
+                                display: 'flex',
+                                justifyContent: 'space-between',
+                                gap: 6,
+                              }}
+                            >
+                              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                📰 {art.title}
+                              </span>
+                              <span style={{ color: '#64748b', flexShrink: 0, fontSize: 8 }}>
+                                {art.source} ↗
+                              </span>
+                            </a>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+        </>
       )}
     </div>
   );
@@ -1996,6 +2126,7 @@ export default function Dashboard() {
         hynixChg: marketSnap?.hynixChg,
         vixChg: marketSnap?.vixChg,
         wtiChg: marketSnap?.wtiChg,
+        usdkrw: marketSnap?.usdkrw,
         usdkrwChg: marketSnap?.usdkrwChg,
       };
       const r = await fetch('/api/news', {
@@ -2390,11 +2521,20 @@ export default function Dashboard() {
                   ) : (
                     <span style={{ fontSize:11,color:'#64748b' }}>{news.error ? '뉴스 로드 실패 · 새로고침' : '뉴스 불러오는 중...'}</span>
                   )}
-                  {hl?.mover && (
-                    <div style={{fontSize:10,color:'#94a3b8',fontFamily:'Pretendard',marginTop:'auto'}}>
-                      <span style={{color: hl.mover.chg >= 0 ? UP : DOWN, fontWeight:700}}>
-                        {hl.mover.label} {hl.mover.chg >= 0 ? '+' : ''}{hl.mover.chg?.toFixed(2)}%
-                      </span>
+                  {(hl?.mover || hl?.source || hl?.publishedAgo) && (
+                    <div style={{fontSize:10,color:'#94a3b8',fontFamily:'Pretendard',marginTop:'auto',display:'flex',justifyContent:'space-between',alignItems:'center',gap:6,flexWrap:'wrap'}}>
+                      {hl?.mover ? (
+                        <span style={{color: hl.mover.chg == null ? '#e2e8f0' : hl.mover.chg >= 0 ? UP : DOWN, fontWeight:700}}>
+                          {hl.mover.label}{hl.mover.chg != null ? ` ${hl.mover.chg >= 0 ? '+' : ''}${hl.mover.chg.toFixed(2)}%` : ''}
+                        </span>
+                      ) : (
+                        <span style={{color:'#94a3b8',fontWeight:600}}>{hl?.source || label}</span>
+                      )}
+                      {(hl?.source || hl?.publishedAgo) && (
+                        <span style={{fontSize:9,color:'#64748b'}}>
+                          {hl?.mover && hl?.source ? `${hl.source}` : ''}{hl?.mover && hl?.source && hl?.publishedAgo ? ' · ' : ''}{hl?.publishedAgo || ''}
+                        </span>
+                      )}
                     </div>
                   )}
                   {(block?.items ?? []).length > 1 && (

@@ -165,6 +165,9 @@ function generateFomcEvents(start, endExclusive) {
   return FOMC_DECISIONS.map((m) => {
     const kst = usEtReleaseToKst(m.date, 14, 0);
     const kstNote = kst.date !== m.date ? ` · KST ${kst.date.slice(5).replace('-', '/')} ${kst.timeKst}` : '';
+    const summary = m.sep
+      ? '연준 기준금리 결정 · 점도표(SEP) 및 수정 경제전망 발표'
+      : '연준 기준금리 결정 및 성명서 발표';
     return {
       date: m.date,
       timeKst: kst.timeKst,
@@ -172,6 +175,8 @@ function generateFomcEvents(start, endExclusive) {
       category: '매크로',
       importance: 3,
       note: (m.sep ? 'Fed · FOMC 성명 · SEP·점도표' : 'Fed · FOMC 성명') + kstNote,
+      forecast: { summary },
+      detailUrl: 'https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm',
       source: 'fed',
     };
   }).filter((e) => e.date >= start && e.date < endExclusive);
@@ -261,40 +266,100 @@ function pickUpcomingEarningsDate(earn, rangeStart, rangeEndExclusive) {
   return null;
 }
 
+function formatPctSigned(raw) {
+  if (raw == null || !Number.isFinite(raw)) return null;
+  return Number((raw * 100).toFixed(1));
+}
+
+function buildEarningsForecast({ earn, trend0, yahooSym, market }) {
+  const epsAvg = earn?.earningsAverage?.fmt ?? trend0?.earningsEstimate?.avg?.fmt ?? null;
+  const epsLow = earn?.earningsLow?.fmt ?? trend0?.earningsEstimate?.low?.fmt ?? null;
+  const epsHigh = earn?.earningsHigh?.fmt ?? trend0?.earningsEstimate?.high?.fmt ?? null;
+  const epsYearAgo = trend0?.earningsEstimate?.yearAgoEps?.fmt ?? null;
+  const epsGrowthPct = formatPctSigned(trend0?.earningsEstimate?.growth?.raw);
+  const revAvg = earn?.revenueAverage?.fmt ?? trend0?.revenueEstimate?.avg?.fmt ?? null;
+  const revGrowthPct = formatPctSigned(trend0?.revenueEstimate?.growth?.raw);
+  const analysts = trend0?.earningsEstimate?.numberOfAnalysts?.raw ?? null;
+  const code = yahooSym.replace('.KS', '');
+  const detailUrl = market === 'kr'
+    ? `https://finance.naver.com/item/main.naver?code=${encodeURIComponent(code)}`
+    : `https://finance.yahoo.com/quote/${encodeURIComponent(yahooSym)}/analysis`;
+
+  const parts = [];
+  if (epsAvg) {
+    const gStr = epsGrowthPct != null ? ` (전년비 ${epsGrowthPct >= 0 ? '+' : ''}${epsGrowthPct}%↑)` : '';
+    parts.push(`EPS ${epsAvg}${gStr}`.replace('↑)', epsGrowthPct != null && epsGrowthPct < 0 ? '↓)' : '↑)'));
+  }
+  if (revAvg) {
+    const rStr = revGrowthPct != null ? ` (전년비 ${revGrowthPct >= 0 ? '+' : ''}${revGrowthPct}%${revGrowthPct < 0 ? '↓' : '↑'})` : '';
+    parts.push(`매출 ${revAvg}${rStr}`);
+  }
+  if (epsLow && epsHigh) parts.push(`예상범위 ${epsLow}~${epsHigh}`);
+  if (analysts) parts.push(`애널리스트 ${analysts}명`);
+
+  return {
+    detailUrl,
+    forecast: {
+      epsAvg,
+      epsRange: epsLow && epsHigh ? `${epsLow}~${epsHigh}` : null,
+      epsYearAgo,
+      epsGrowthPct,
+      revAvg,
+      revGrowthPct,
+      analysts,
+      summary: parts.join(' · ') || null,
+    },
+  };
+}
+
 async function fetchYahooEarnings(yahooSym, label, market, auth, rangeStart, rangeEndExclusive) {
   try {
     const { cookie, crumb } = auth;
-    const url = `https://query1.finance.yahoo.com/v10/finance/quoteSummary/${encodeURIComponent(yahooSym)}?modules=calendarEvents&crumb=${encodeURIComponent(crumb)}`;
+    const url = `https://query1.finance.yahoo.com/v10/finance/quoteSummary/${encodeURIComponent(yahooSym)}?modules=calendarEvents,earningsTrend&crumb=${encodeURIComponent(crumb)}`;
     const r = await withTimeout(
       fetch(url, { headers: { ...UA, Cookie: cookie } }),
       YAHOO_TIMEOUT_MS,
     );
     if (!r.ok) return null;
     const d = await r.json();
-    const earn = d?.quoteSummary?.result?.[0]?.calendarEvents?.earnings;
+    const res0 = d?.quoteSummary?.result?.[0];
+    const earn = res0?.calendarEvents?.earnings;
     if (!earn?.earningsDate?.length) return null;
 
     const pick = pickUpcomingEarningsDate(earn, rangeStart, rangeEndExclusive);
     if (!pick?.date) return null;
 
-    const eps = earn.earningsAverage?.fmt;
+    const trend0 = res0?.earningsTrend?.trend?.[0] ?? null;
+    const { detailUrl, forecast } = buildEarningsForecast({ earn, trend0, yahooSym, market });
     const timing = market === 'kr'
       ? (pick.projected ? '분기 실적(추정)' : pick.timeKst ? '실적 발표' : '장 시작 전후(추정)')
       : (pick.timeKst && parseInt(pick.timeKst.split(':')[0], 10) < 12 ? '장 시작 전(BMO)' : '장 마감 후(AMC)');
+
+    const epsShort = forecast.epsAvg
+      ? `EPS ${forecast.epsAvg}${forecast.epsGrowthPct != null ? ` (${forecast.epsGrowthPct >= 0 ? '+' : ''}${forecast.epsGrowthPct}%)` : ''}`
+      : null;
+    const revShort = forecast.revAvg
+      ? `매출 ${forecast.revAvg}${forecast.revGrowthPct != null ? ` (${forecast.revGrowthPct >= 0 ? '+' : ''}${forecast.revGrowthPct}%)` : ''}`
+      : null;
 
     return {
       date: pick.date,
       timeKst: pick.timeKst || (market === 'kr' ? '08:00' : null),
       title: `${label}(${yahooSym.replace('.KS', '')}) 실적`,
+      symbol: yahooSym,
+      label,
       category: '기업실적',
       importance: 3,
       note: [
         timing,
-        eps ? `컨센 EPS ${eps}` : null,
+        epsShort,
+        revShort,
         earn.isEarningsDateEstimate || pick.projected ? '일정 추정' : null,
       ]
         .filter(Boolean)
         .join(' · '),
+      forecast,
+      detailUrl,
       source: 'yahoo',
     };
   } catch {
@@ -495,6 +560,14 @@ async function fetchForexFactoryMacro(start, endExclusive) {
           category: '매크로',
           importance,
           note: bits.length ? bits.join(' · ') : 'Forex Factory',
+          forecast: bits.length
+            ? {
+              expected: row.forecast || null,
+              previous: row.previous || null,
+              summary: bits.join(' · '),
+            }
+            : null,
+          detailUrl: `https://news.google.com/search?q=${encodeURIComponent(`${title} 전망`)}&hl=ko&gl=KR&ceid=KR:ko`,
           source: 'ff',
         };
       })
@@ -547,6 +620,180 @@ async function fetchAllKrDisclosures(start, endExclusive) {
   return batches.flat();
 }
 
+const PREVIEW_KR_NAME = {
+  MRVL: '마벨',
+  CRDO: '크리도',
+  CRM: '세일즈포스',
+  AVGO: '브로드컴',
+  NVDA: '엔비디아',
+  AAPL: '애플',
+  MSFT: '마이크로소프트',
+  GOOGL: '구글',
+  META: '메타',
+  AMZN: '아마존',
+  TSLA: '테슬라',
+  AMD: 'AMD',
+  MU: '마이크론',
+  QCOM: '퀄컴',
+  LRCX: '램리서치',
+  NFLX: '넷플릭스',
+  ORCL: '오라클',
+  INTC: '인텔',
+  IONQ: '아이온큐',
+  LITE: '루멘텀',
+  SNDK: '샌디스크',
+};
+
+function decodeXmlText(str) {
+  return String(str || '')
+    .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1')
+    .replace(/&#x27;|&#0?39;|&apos;/gi, "'")
+    .replace(/&quot;/gi, '"')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+async function fetchGooglePreviewRss(query, limit = 2) {
+  try {
+    const u = `https://news.google.com/rss/search?q=${encodeURIComponent(`${query} when:14d`)}&hl=ko&gl=KR&ceid=KR:ko`;
+    const r = await withTimeout(fetch(u, { headers: UA }), 4500);
+    if (!r.ok) return [];
+    const xml = await r.text();
+    const out = [];
+    const itemRe = /<item>([\s\S]*?)<\/item>/g;
+    let m;
+    while ((m = itemRe.exec(xml)) !== null && out.length < limit) {
+      const chunk = m[1];
+      const titleRaw = (chunk.match(/<title>([\s\S]*?)<\/title>/) || [])[1];
+      const linkRaw = (chunk.match(/<link>([\s\S]*?)<\/link>/) || [])[1];
+      const srcRaw = (chunk.match(/<source[^>]*>([\s\S]*?)<\/source>/) || [])[1];
+      const pubRaw = (chunk.match(/<pubDate>([\s\S]*?)<\/pubDate>/) || [])[1];
+      if (!titleRaw || !linkRaw) continue;
+      let title = decodeXmlText(titleRaw);
+      const source = srcRaw ? decodeXmlText(srcRaw) : 'Google 뉴스';
+      if (source && title.endsWith(` - ${source}`)) {
+        title = title.slice(0, -(` - ${source}`.length)).trim();
+      }
+      const pubTs = pubRaw ? Date.parse(pubRaw) : NaN;
+      const dateStr = Number.isFinite(pubTs)
+        ? new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Seoul' }).format(new Date(pubTs)).slice(5)
+        : null;
+      out.push({ title, source, url: linkRaw.trim(), date: dateStr });
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+async function fetchYahooSymbolNews(sym, limit = 2) {
+  try {
+    const clean = String(sym || '').replace(/\.KS$/i, '');
+    if (!clean || /^\d{6}$/.test(clean)) return [];
+    const u = `https://query1.finance.yahoo.com/v1/finance/search?q=${encodeURIComponent(clean)}&quotesCount=0&newsCount=6`;
+    const r = await withTimeout(fetch(u, { headers: UA }), 4000);
+    if (!r.ok) return [];
+    const d = await r.json();
+    const rows = Array.isArray(d?.news) ? d.news : [];
+    const preferred = rows.filter((n) => /earn|preview|estimate|forecast|eps|revenue|outlook|buy|target/i.test(n?.title || ''));
+    const picked = (preferred.length ? preferred : rows).slice(0, limit);
+    return picked
+      .filter((n) => n?.title && n?.link)
+      .map((n) => ({
+        title: n.title,
+        source: n.publisher || 'Yahoo Finance',
+        url: n.link,
+        date: n.providerPublishTime
+          ? new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Seoul' })
+            .format(new Date(n.providerPublishTime * 1000))
+            .slice(5)
+          : null,
+      }));
+  } catch {
+    return [];
+  }
+}
+
+function buildEventPreviewQuery(ev) {
+  if (ev.category === '기업실적') {
+    const rawSym = String(ev.symbol || '').replace(/\.KS$/i, '');
+    const symMatch = ev.title.match(/\(([^)]+)\)/);
+    const sym = rawSym || symMatch?.[1] || '';
+    const krName = PREVIEW_KR_NAME[sym] || ev.label || ev.title.replace(/\([^)]*\)/g, '').replace(/\s*실적.*$/, '').trim();
+    const query = sym && !/^\d{6}$/.test(sym)
+      ? `${krName} ${sym} 실적 전망`
+      : `${krName} 실적 전망`;
+    return { query, sym };
+  }
+  const t = ev.title || '';
+  if (/FOMC|금리 결정/i.test(t)) return { query: 'FOMC 금리 결정 전망', sym: null };
+  if (/Non-Farm|NFP|비농업/i.test(t)) return { query: '미국 비농업 고용 전망', sym: null };
+  if (/CPI|소비자물가/i.test(t)) return { query: '미국 소비자물가 CPI 전망', sym: null };
+  if (/PCE|개인소비/i.test(t)) return { query: '미국 PCE 물가 전망', sym: null };
+  if (/ISM Manufacturing/i.test(t)) return { query: '미국 ISM 제조업 PMI 전망', sym: null };
+  if (/ISM Services/i.test(t)) return { query: '미국 ISM 서비스업 PMI 전망', sym: null };
+  if (/JOLTS/i.test(t)) return { query: '미국 JOLTS 구인이직 전망', sym: null };
+  if (/Unemployment Rate/i.test(t)) return { query: '미국 실업률 고용 전망', sym: null };
+  if (/UoM/i.test(t)) return { query: '미국 미시간대 소비자심리지수 전망', sym: null };
+  if (/GDP/i.test(t)) return { query: '미국 GDP 성장률 전망', sym: null };
+  if (/PPI|생산자물가/i.test(t)) return { query: '미국 PPI 생산자물가 전망', sym: null };
+  return null;
+}
+
+async function enrichEventsWithPreviews(events, start) {
+  const twoWeekEnd = addDaysKst(start, 14);
+  const queryPlan = [];
+  const seenQuery = new Set();
+
+  for (const ev of events) {
+    if (ev.date < start || ev.date >= twoWeekEnd) continue;
+    if (ev.importance < 2 && ev.category !== '기업실적') continue;
+    if (/신규 실업수당/i.test(ev.title)) continue;
+    const spec = buildEventPreviewQuery(ev);
+    if (!spec) continue;
+    const key = `${spec.sym || ''}|${spec.query}`;
+    if (seenQuery.has(key)) continue;
+    seenQuery.add(key);
+    queryPlan.push({ key, ...spec });
+    if (queryPlan.length >= 10) break;
+  }
+
+  if (!queryPlan.length) return events;
+
+  const fetched = await mapPool(queryPlan, 5, async (item) => {
+    const [krNews, usNews] = await Promise.all([
+      fetchGooglePreviewRss(item.query, 2),
+      item.sym ? fetchYahooSymbolNews(item.sym, 2) : Promise.resolve([]),
+    ]);
+    const combined = [];
+    const seenUrls = new Set();
+    for (const art of [...krNews, ...usNews]) {
+      if (!art?.url || seenUrls.has(art.url)) continue;
+      seenUrls.add(art.url);
+      combined.push(art);
+      if (combined.length >= 3) break;
+    }
+    return [item.key, combined];
+  });
+
+  const previewsByKey = new Map(fetched);
+  return events.map((ev) => {
+    const spec = buildEventPreviewQuery(ev);
+    if (!spec) return ev;
+    const key = `${spec.sym || ''}|${spec.query}`;
+    const previews = previewsByKey.get(key);
+    if (!previews?.length) return ev;
+    return {
+      ...ev,
+      previews,
+      detailUrl: previews[0].url || ev.detailUrl || null,
+    };
+  });
+}
+
 async function buildEventsPayload() {
   const start = todayKstDateStr();
   const endExclusive = addDaysKst(start, EVENT_FETCH_DAYS);
@@ -564,16 +811,17 @@ async function buildEventsPayload() {
 
   const mergedEarnings = [...earnings, ...fallbackEarn];
 
-  const events = sortEvents(
+  const rawEvents = sortEvents(
     dedupeEvents(
       filterEventsInRange([...fred, ...ff, ...recurring, ...fomc, ...mergedEarnings, ...krDisclosures, ...provisional], start, endExclusive),
     ),
   );
+  const events = await enrichEventsWithPreviews(rawEvents, start);
 
   return {
     events,
     range: { start, end: addDaysKst(start, EVENT_FETCH_DAYS - 1), days: EVENT_FETCH_DAYS },
-    sources: ['FRED', 'Fed FOMC', 'Forex Factory', 'Yahoo Finance', 'Naver 공시', '잠정실적 일정', '실적 일정 보강'],
+    sources: ['FRED', 'Fed FOMC', 'Forex Factory', 'Yahoo Finance', 'Naver 공시', '잠정실적 일정', '실적 일정 보강', '프리뷰 뉴스'],
     fetchedAt: new Date().toISOString(),
   };
 }
