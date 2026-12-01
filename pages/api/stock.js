@@ -129,58 +129,131 @@ async function fetchYahooIntraday(symbol, { kstTodayOnly = false } = {}) {
   } catch { return []; }
 }
 
-function getKstDateString() {
-  const kst = new Date(new Date().toLocaleString('en-US', { timeZone: 'Asia/Seoul' }));
-  const y = kst.getFullYear();
-  const m = String(kst.getMonth() + 1).padStart(2, '0');
-  const d = String(kst.getDate()).padStart(2, '0');
-  return `${y}${m}${d}`;
+const INVESTOR_INSTITUTION_CODES = new Set([
+  '1000', '2000', '3000', '3100', '4000', '5000', '6000', '7000',
+]);
+const INVESTOR_FOREIGN_CODES = new Set(['9000', '9001']);
+const SOSOK_TO_MARKET = { '01': 'KOSPI', '02': 'KOSDAQ' };
+
+function formatFlowTime(rawTime) {
+  const s = String(rawTime || '').trim();
+  if (/^\d{4,6}$/.test(s)) return `${s.slice(0, 2)}:${s.slice(2, 4)}`;
+  if (/^\d{2}:\d{2}/.test(s)) return s.slice(0, 5);
+  return '';
 }
 
-function parseInvestorFlowValue(raw) {
+function parseInvestorTrendItem(item) {
+  const time = formatFlowTime(item?.time);
+  const netAmounts = item?.netAmounts;
+  if (!time || !Array.isArray(netAmounts) || !netAmounts.length) return null;
+
+  let individual = 0;
+  let foreign = 0;
+  let institution = 0;
+  let hasIndividual = false;
+  let hasForeign = false;
+  let hasInstitution = false;
+
+  for (const entry of netAmounts) {
+    const code = String(entry?.investorGubun ?? '');
+    const val = Number(entry?.diffValue);
+    if (!Number.isFinite(val)) continue;
+    if (code === '8000') {
+      individual += val;
+      hasIndividual = true;
+    } else if (INVESTOR_FOREIGN_CODES.has(code)) {
+      foreign += val;
+      hasForeign = true;
+    } else if (INVESTOR_INSTITUTION_CODES.has(code)) {
+      institution += val;
+      hasInstitution = true;
+    }
+  }
+
+  if (!hasIndividual && !hasForeign && !hasInstitution) return null;
+
+  return {
+    bizdate: item?.bizdate ?? null,
+    time,
+    individual: hasIndividual ? Math.round(individual / 1e8) : null,
+    foreign: hasForeign ? Math.round(foreign / 1e8) : null,
+    institution: hasInstitution ? Math.round(institution / 1e8) : null,
+  };
+}
+
+function parseTrendSummaryValue(raw) {
+  if (raw == null || raw === '') return null;
   const n = parseInt(String(raw).replace(/,/g, ''), 10);
   return Number.isFinite(n) ? n : null;
 }
 
-function parseInvestorFlowHistoryHtml(html) {
-  const rowRe = /<td class="date2">(\d{2}:\d{2})<\/td>[\s\S]*?<td[^>]*>([^<]+)<\/td>[\s\S]*?<td[^>]*>([^<]+)<\/td>[\s\S]*?<td[^>]*>([^<]+)<\/td>/g;
-  const rows = [];
-  let m;
-  while ((m = rowRe.exec(html)) !== null) {
-    rows.push({
-      time: m[1],
-      individual: parseInvestorFlowValue(m[2]),
-      foreign: parseInvestorFlowValue(m[3]),
-      institution: parseInvestorFlowValue(m[4]),
-    });
-  }
-  return rows;
-}
-
-async function fetchInvestorFlowData(sosok) {
+async function fetchInvestorFlowData(sosokOrMarket) {
+  const marketType = SOSOK_TO_MARKET[sosokOrMarket] || sosokOrMarket;
   try {
-    const bizdate = getKstDateString();
+    const bizdate = todayKstDateStrStock().replace(/-/g, '');
     const byTime = new Map();
+    let targetBizdate = null;
 
-    for (let page = 1; page <= 12; page += 1) {
+    for (let startIdx = 0; startIdx < 5; startIdx += 1) {
       const r = await fetch(
-        `https://finance.naver.com/sise/investorDealTrendTime.naver?sosok=${sosok}&bizdate=${bizdate}&page=${page}`,
-        { headers: { 'User-Agent': 'Mozilla/5.0' } }
+        `https://stock.naver.com/api/domestic/market/trend/time?tradeType=KRX&marketType=${encodeURIComponent(marketType)}&bizdate=${bizdate}&startIdx=${startIdx}&pageSize=100`,
+        {
+          headers: {
+            'User-Agent': 'Mozilla/5.0',
+            Referer: 'https://stock.naver.com/market/stock/kr/trend/trader',
+          },
+        }
       );
       if (!r.ok) break;
-      const buf = await r.arrayBuffer();
-      const html = new TextDecoder('euc-kr').decode(buf);
-      const rows = parseInvestorFlowHistoryHtml(html);
+      const data = await r.json();
+      const rows = Array.isArray(data?.content) ? data.content : [];
       if (!rows.length) break;
-      rows.forEach((row) => byTime.set(row.time, row));
-      if (rows.length < 8) break;
+
+      if (!targetBizdate) targetBizdate = rows[0]?.bizdate ?? null;
+      for (const item of rows) {
+        if (targetBizdate && item?.bizdate && item.bizdate !== targetBizdate) continue;
+        const parsed = parseInvestorTrendItem(item);
+        if (parsed) {
+          byTime.set(parsed.time, {
+            time: parsed.time,
+            individual: parsed.individual,
+            foreign: parsed.foreign,
+            institution: parsed.institution,
+          });
+        }
+      }
+
+      if (data?.last === true || rows.length < 100) break;
     }
 
     const history = [...byTime.values()].sort((a, b) => a.time.localeCompare(b.time));
-    return {
-      latest: history.length ? history[history.length - 1] : null,
-      history,
-    };
+    if (history.length) {
+      return {
+        latest: history[history.length - 1],
+        history,
+      };
+    }
+
+    // Fallback: latest snapshot from m.stock index trend API when intraday rows are unavailable
+    const trendRes = await fetch(`https://m.stock.naver.com/api/index/${encodeURIComponent(marketType)}/trend`, {
+      headers: NAVER_HEADERS,
+    });
+    if (trendRes.ok) {
+      const trend = await trendRes.json();
+      if (trend?.bizdate === bizdate) {
+        const latest = {
+          time: `${bizdate.slice(4, 6)}/${bizdate.slice(6, 8)}`,
+          individual: parseTrendSummaryValue(trend.personalValue),
+          foreign: parseTrendSummaryValue(trend.foreignValue),
+          institution: parseTrendSummaryValue(trend.institutionalValue),
+        };
+        if (latest.individual != null || latest.foreign != null || latest.institution != null) {
+          return { latest, history: [] };
+        }
+      }
+    }
+
+    return { latest: null, history: [] };
   } catch { return { latest: null, history: [] }; }
 }
 

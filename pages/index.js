@@ -2144,7 +2144,6 @@ export default function Dashboard() {
 
   const cur = liquidity?.current ?? {};
   const s = stock;
-  const flowBizdate = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Seoul' }).replace(/-/g, '');
 
   const marketTickers = [
     { label:'나스닥100 (QQQ)', val:s.nasdaq, chg:s.nasdaqChg, chartUrl: CHART.yahoo('QQQ') },
@@ -2277,13 +2276,13 @@ export default function Dashboard() {
             title="코스피"
             flowData={s.investorFlow?.kospi}
             chartId="flow-chart-kospi"
-            chartUrl={`https://finance.naver.com/sise/investorDealTrendTime.naver?sosok=01&bizdate=${flowBizdate}`}
+            chartUrl="https://stock.naver.com/market/stock/kr/trend/trader?market=KOSPI"
           />
           <InvestorFlowPanel
             title="코스닥"
             flowData={s.investorFlow?.kosdaq}
             chartId="flow-chart-kosdaq"
-            chartUrl={`https://finance.naver.com/sise/investorDealTrendTime.naver?sosok=02&bizdate=${flowBizdate}`}
+            chartUrl="https://stock.naver.com/market/stock/kr/trend/trader?market=KOSDAQ"
           />
         </div>
 
