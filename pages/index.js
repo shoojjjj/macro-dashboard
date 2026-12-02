@@ -316,6 +316,15 @@ function sliceFlowHistory(history, granularity) {
   return base.slice(-limit);
 }
 
+const INST_SUB_META = [
+  { key: 'pensionFund', label: '연기금', hint: '지속·장기' },
+  { key: 'financial', label: '금융투자', hint: '단기·차익/LP' },
+  { key: 'investmentTrust', label: '투신', hint: '공모펀드' },
+  { key: 'privateEquity', label: '사모', hint: '헤지·모멘텀' },
+  { key: 'insurance', label: '보험', hint: '장기·배당' },
+  { key: 'otherCorp', label: '기타법인', hint: '기업·자사주' },
+];
+
 function InvestorFlowPanel({ title, flowData, chartUrl, chartId }) {
   const [granularity, setGranularity] = useState('minute');
   const [expanded, setExpanded] = useState(false);
@@ -503,8 +512,52 @@ function InvestorFlowPanel({ title, flowData, chartUrl, chartId }) {
             id={chartId}
             className="flow-chart-wrap"
             onClick={(e) => e.stopPropagation()}
-            style={{ marginBottom: expanded ? 8 : 4 }}
+            style={{ marginBottom: 6 }}
           />
+          {latest?.instDetail && (
+            <div
+              onClick={(e) => e.stopPropagation()}
+              style={{
+                display: 'grid',
+                gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
+                gap: 4,
+                marginBottom: 6,
+                padding: '6px',
+                borderRadius: 8,
+                background: '#0a121f',
+                border: '1px solid #1a2740',
+              }}
+            >
+              {INST_SUB_META.map((m) => {
+                const v = latest.instDetail[m.key];
+                return (
+                  <div
+                    key={m.key}
+                    title={`${m.label} (${m.hint}): ${fmtFlow(v)}억`}
+                    style={{
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 1,
+                      padding: '3px 5px',
+                      borderRadius: 5,
+                      background: m.key === 'pensionFund' ? 'rgba(56,189,248,0.06)' : 'rgba(15,25,41,0.7)',
+                      border: m.key === 'pensionFund' ? '1px solid rgba(56,189,248,0.22)' : '1px solid rgba(30,41,59,0.7)',
+                    }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 3 }}>
+                      <span style={{ fontSize: 9, fontWeight: 700, color: m.key === 'pensionFund' ? '#7dd3fc' : '#cbd5e1', whiteSpace: 'nowrap' }}>
+                        {m.label}
+                      </span>
+                      <span style={{ fontSize: 7, color: '#64748b', whiteSpace: 'nowrap' }}>{m.hint}</span>
+                    </div>
+                    <div style={{ fontSize: 10, fontWeight: 800, fontFamily: 'Pretendard', color: flowColor(v) }}>
+                      {fmtFlow(v)}억
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
           {!expanded && (
             <button
               type="button"
@@ -2055,6 +2108,363 @@ function buildApexConfig(color, seriesData, name, period = 'week') {
   };
 }
 
+function fmtShareNet(v) {
+  if (v == null || !Number.isFinite(v)) return '--';
+  const abs = Math.abs(v).toLocaleString('ko-KR');
+  if (v > 0) return `+${abs}`;
+  if (v < 0) return `-${abs}`;
+  return '0';
+}
+
+function fmtShareVol(v) {
+  if (v == null || !Number.isFinite(v)) return '--';
+  return v.toLocaleString('ko-KR');
+}
+
+function KrStockFlowModal({ target, marketFlow, onClose }) {
+  const [data, setData] = useState(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+  const [brokerFilter, setBrokerFilter] = useState('all');
+
+  const loadFlow = useCallback(async (code) => {
+    if (!code) return;
+    setLoading(true);
+    setError('');
+    try {
+      const r = await fetch(`/api/kr-flow?code=${encodeURIComponent(code)}&_t=${Date.now()}`, { cache: 'no-store' });
+      const d = await r.json();
+      if (!r.ok) throw new Error(d.error || '종목 수급 조회 실패');
+      setData(d);
+    } catch (e) {
+      setError(e.message || '조회 오류');
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!target?.code) return;
+    setData(null);
+    setBrokerFilter('all');
+    loadFlow(target.code);
+  }, [target?.code, loadFlow]);
+
+  useEffect(() => {
+    if (!target?.code) return undefined;
+    const onKey = (e) => { if (e.key === 'Escape') onClose(); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [target?.code, onClose]);
+
+  if (!target?.code) return null;
+
+  const brokers = data?.brokers || [];
+  const foreignBrokers = brokers.filter((b) => b.isForeign);
+  const visibleBrokers = brokerFilter === 'foreign' ? foreignBrokers : brokers;
+  const fe = data?.foreignEstimate;
+  const displayPrice = data?.price ?? target.price;
+  const displayChg = data?.chg ?? target.chg;
+  const naverFlowUrl = data?.naverTradingTrendUrl || `https://stock.naver.com/domestic/stock/${target.code}/tradingTrend`;
+  const naverMainUrl = data?.naverMainUrl || `https://finance.naver.com/item/main.naver?code=${target.code}`;
+
+  return (
+    <div
+      onClick={onClose}
+      style={{
+        position: 'fixed',
+        inset: 0,
+        zIndex: 9999,
+        background: 'rgba(2, 6, 23, 0.78)',
+        backdropFilter: 'blur(4px)',
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        padding: 12,
+      }}
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        style={{
+          width: '100%',
+          maxWidth: 680,
+          maxHeight: '88vh',
+          overflowY: 'auto',
+          background: '#0b1422',
+          border: '1px solid #243652',
+          borderRadius: 14,
+          padding: 16,
+          boxShadow: '0 20px 50px rgba(0,0,0,0.65)',
+          color: '#e2e8f0',
+          fontFamily: 'Pretendard, sans-serif',
+        }}
+      >
+        {/* 헤더 */}
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10, paddingBottom: 12, borderBottom: '1px solid #1e293b', flexWrap: 'wrap' }}>
+          <div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <span style={{ fontSize: 16, fontWeight: 900, color: '#fff' }}>{data?.name || target.label || target.code}</span>
+              <span style={{ fontSize: 11, color: '#64748b', fontWeight: 700 }}>{target.code}</span>
+              {data?.tradingDate && (
+                <span style={{ fontSize: 10, color: '#93c5fd', background: 'rgba(37,99,235,0.16)', border: '1px solid rgba(59,130,246,0.35)', borderRadius: 6, padding: '1px 6px' }}>
+                  {data.tradingDate} 기준
+                </span>
+              )}
+            </div>
+            <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, marginTop: 4 }}>
+              <span style={{ fontSize: 15, fontWeight: 900, color: '#f8fafc' }}>
+                {displayPrice == null ? '--' : `₩${Number(displayPrice).toLocaleString('ko-KR')}`}
+              </span>
+              {displayChg != null && (
+                <span style={{ fontSize: 12, fontWeight: 800, color: displayChg >= 0 ? UP : DOWN }}>
+                  {displayChg >= 0 ? '+' : ''}{Number(displayChg).toFixed(2)}%
+                </span>
+              )}
+            </div>
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              onClick={() => loadFlow(target.code)}
+              disabled={loading}
+              style={{ background: '#1e293b', color: '#cbd5e1', border: '1px solid #334155', borderRadius: 7, padding: '5px 9px', fontSize: 10, fontWeight: 700, cursor: loading ? 'wait' : 'pointer' }}
+            >
+              {loading ? '조회 중…' : '↻ 새로고침'}
+            </button>
+            <a
+              href={naverFlowUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              style={{ background: '#1d4ed8', color: '#fff', borderRadius: 7, padding: '5px 9px', fontSize: 10, fontWeight: 700, textDecoration: 'none' }}
+            >
+              네이버 거래원·수급 ↗
+            </a>
+            <a
+              href={naverMainUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              style={{ background: '#1e293b', color: '#94a3b8', border: '1px solid #334155', borderRadius: 7, padding: '5px 9px', fontSize: 10, fontWeight: 700, textDecoration: 'none' }}
+            >
+              종목홈 ↗
+            </a>
+            <button
+              type="button"
+              onClick={onClose}
+              style={{ background: 'transparent', color: '#94a3b8', border: '1px solid #334155', borderRadius: 7, padding: '4px 9px', fontSize: 12, fontWeight: 800, cursor: 'pointer' }}
+            >
+              ×
+            </button>
+          </div>
+        </div>
+
+        {error && <div style={{ marginTop: 10, fontSize: 11, color: '#f87171' }}>{error}</div>}
+        {loading && !data && <div style={{ padding: '24px 0', textAlign: 'center', fontSize: 12, color: '#64748b' }}>실시간 창구 · 외국인 수급 불러오는 중…</div>}
+
+        {data && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 14, marginTop: 12 }}>
+            {/* 1. 장중 외국계 창구 추정합 */}
+            <div style={{ background: '#0f1929', border: '1px solid #1e2d42', borderRadius: 10, padding: 12 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8, flexWrap: 'wrap', gap: 4 }}>
+                <span style={{ fontSize: 11, fontWeight: 800, color: '#38bdf8' }}>🌐 장중 외국계 창구 추정합</span>
+                <span style={{ fontSize: 9, color: '#64748b' }}>외국계 증권사 거래원 실시간 집계 추정치 (주)</span>
+              </div>
+              {fe ? (
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8 }}>
+                  <div style={{ background: '#0a121f', border: '1px solid #1a2740', borderRadius: 8, padding: '8px 10px' }}>
+                    <div style={{ fontSize: 9, color: '#64748b', marginBottom: 3 }}>외국계 추정 순매수</div>
+                    <div style={{ fontSize: 15, fontWeight: 900, color: flowColor(fe.netVolume) }}>
+                      {fmtShareNet(fe.netVolume)}주
+                    </div>
+                  </div>
+                  <div style={{ background: '#0a121f', border: '1px solid #1a2740', borderRadius: 8, padding: '8px 10px' }}>
+                    <div style={{ fontSize: 9, color: '#64748b', marginBottom: 3 }}>외국계 추정 매수</div>
+                    <div style={{ fontSize: 14, fontWeight: 800, color: '#ff8080' }}>
+                      {fmtShareVol(fe.bidVolume)}주
+                    </div>
+                  </div>
+                  <div style={{ background: '#0a121f', border: '1px solid #1a2740', borderRadius: 8, padding: '8px 10px' }}>
+                    <div style={{ fontSize: 9, color: '#64748b', marginBottom: 3 }}>외국계 추정 매도</div>
+                    <div style={{ fontSize: 14, fontWeight: 800, color: '#bae6fd' }}>
+                      {fmtShareVol(fe.askVolume)}주
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <div style={{ fontSize: 11, color: '#64748b' }}>외국계 창구 추정 데이터가 없습니다.</div>
+              )}
+            </div>
+
+            {/* 2. 실시간 증권사 창구별 수급 */}
+            <div style={{ background: '#0f1929', border: '1px solid #1e2d42', borderRadius: 10, padding: 12 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8, flexWrap: 'wrap', gap: 6 }}>
+                <span style={{ fontSize: 11, fontWeight: 800, color: '#f8fafc' }}>🏦 실시간 거래원 창구별 순매수</span>
+                <div style={{ display: 'flex', gap: 4 }}>
+                  {[
+                    { id: 'all', label: `전체 창구 (${brokers.length})` },
+                    { id: 'foreign', label: `외국계만 (${foreignBrokers.length})` },
+                  ].map((tab) => (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      onClick={() => setBrokerFilter(tab.id)}
+                      style={{
+                        background: brokerFilter === tab.id ? '#2563eb' : '#1e293b',
+                        color: brokerFilter === tab.id ? '#fff' : '#94a3b8',
+                        border: '1px solid #334155',
+                        borderRadius: 6,
+                        padding: '3px 9px',
+                        fontSize: 10,
+                        fontWeight: 700,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      {tab.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              {visibleBrokers.length === 0 ? (
+                <div style={{ fontSize: 11, color: '#64748b' }}>표시할 창구 데이터가 없습니다.</div>
+              ) : (
+                <div style={{ overflowX: 'auto' }}>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'minmax(190px, 1.75fr) 0.75fr 0.75fr 0.85fr', gap: '4px 8px', fontSize: 10, minWidth: 440 }}>
+                    <span style={{ color: '#64748b', fontWeight: 700, paddingBottom: 4, borderBottom: '1px solid #1e293b' }}>증권사 창구 · 추정 성향</span>
+                    <span style={{ color: '#64748b', fontWeight: 700, textAlign: 'right', paddingBottom: 4, borderBottom: '1px solid #1e293b' }}>매수</span>
+                    <span style={{ color: '#64748b', fontWeight: 700, textAlign: 'right', paddingBottom: 4, borderBottom: '1px solid #1e293b' }}>매도</span>
+                    <span style={{ color: '#64748b', fontWeight: 700, textAlign: 'right', paddingBottom: 4, borderBottom: '1px solid #1e293b' }}>순매수</span>
+                    {visibleBrokers.map((b) => {
+                      const p = b.profile;
+                      return (
+                        <Fragment key={`${b.brokerNo}-${b.displayName}`}>
+                          <div
+                            title={p?.desc || ''}
+                            style={{ display: 'flex', flexDirection: 'column', gap: 1, padding: '4px 0', borderBottom: '1px solid rgba(30,41,59,0.45)' }}
+                          >
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
+                              <span style={{ color: b.isForeign ? '#f8fafc' : '#cbd5e1', fontWeight: b.isForeign ? 800 : 600 }}>
+                                {b.displayName}
+                              </span>
+                              {b.isForeign && (
+                                <span style={{ fontSize: 8, fontWeight: 800, color: '#38bdf8', background: 'rgba(56,189,248,0.14)', border: '1px solid rgba(56,189,248,0.35)', borderRadius: 4, padding: '0 4px' }}>
+                                  외국계
+                                </span>
+                              )}
+                              {p && (
+                                <span style={{
+                                  fontSize: 8,
+                                  fontWeight: 700,
+                                  color: b.isForeign ? '#a5f3fc' : p.tag.includes('개인') ? '#fde68a' : '#94a3b8',
+                                  background: b.isForeign ? 'rgba(6,182,212,0.12)' : p.tag.includes('개인') ? 'rgba(250,204,21,0.1)' : 'rgba(148,163,184,0.1)',
+                                  borderRadius: 4,
+                                  padding: '0 4px',
+                                }}>
+                                  {p.origin} · {p.tag}
+                                </span>
+                              )}
+                            </div>
+                            {p?.desc && (
+                              <span style={{ fontSize: 8, color: '#64748b', lineHeight: 1.3 }}>{p.desc}</span>
+                            )}
+                          </div>
+                          <span style={{ textAlign: 'right', padding: '4px 0', color: '#fca5a5', borderBottom: '1px solid rgba(30,41,59,0.45)', alignSelf: 'center' }}>{fmtShareVol(b.bidVolume)}</span>
+                          <span style={{ textAlign: 'right', padding: '4px 0', color: '#93c5fd', borderBottom: '1px solid rgba(30,41,59,0.45)', alignSelf: 'center' }}>{fmtShareVol(b.askVolume)}</span>
+                          <span style={{ textAlign: 'right', padding: '4px 0', fontWeight: 800, color: flowColor(b.netVolume), borderBottom: '1px solid rgba(30,41,59,0.45)', alignSelf: 'center' }}>
+                            {fmtShareNet(b.netVolume)}
+                          </span>
+                        </Fragment>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+              <div style={{ marginTop: 8, fontSize: 9, color: '#64748b', lineHeight: 1.45 }}>
+                ※ 창구 특성은 시장에서 자주 관측되는 일반적 경향(메릴린치 단타·퀀트, JP모간 중장기 리밸런싱, 키움 개인 비중 높음 등)이며 실제 주문 주체는 시점에 따라 달라질 수 있습니다.
+              </div>
+            </div>
+
+            {/* 2.5 시장 전체 기관 세부 수급 (연기금·금융투자·투신·사모 등) */}
+            {(marketFlow?.kospi?.latest?.instDetail || marketFlow?.kosdaq?.latest?.instDetail) && (
+              <div style={{ background: '#0f1929', border: '1px solid #1e2d42', borderRadius: 10, padding: 12 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8, flexWrap: 'wrap', gap: 4 }}>
+                  <span style={{ fontSize: 11, fontWeight: 800, color: '#fb923c' }}>🏛 시장 기관 세부 수급 (연기금·금융투자·투신·사모)</span>
+                  <span style={{ fontSize: 9, color: '#64748b' }}>개별 종목은 기관 합계만 공개되어 시장 전체 세부 수급 함께 표시 (억)</span>
+                </div>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: 8 }}>
+                  {[
+                    { title: '코스피 기관 세부', d: marketFlow?.kospi?.latest },
+                    { title: '코스닥 기관 세부', d: marketFlow?.kosdaq?.latest },
+                  ].filter((x) => x.d?.instDetail).map((blk) => (
+                    <div key={blk.title} style={{ background: '#0a121f', border: '1px solid #1a2740', borderRadius: 8, padding: 8 }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+                        <span style={{ fontSize: 10, fontWeight: 800, color: '#e2e8f0' }}>{blk.title}</span>
+                        <span style={{ fontSize: 9, color: '#64748b' }}>{blk.d.time} 기준</span>
+                      </div>
+                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 4 }}>
+                        {INST_SUB_META.map((m) => {
+                          const v = blk.d.instDetail[m.key];
+                          return (
+                            <div key={m.key} style={{ padding: '4px 5px', borderRadius: 5, background: '#0f1929', border: m.key === 'pensionFund' ? '1px solid rgba(56,189,248,0.3)' : '1px solid #1e293b' }}>
+                              <div style={{ fontSize: 8, color: m.key === 'pensionFund' ? '#7dd3fc' : '#94a3b8', fontWeight: 700 }}>{m.label}</div>
+                              <div style={{ fontSize: 10, fontWeight: 800, color: flowColor(v) }}>{fmtFlow(v)}억</div>
+                              <div style={{ fontSize: 7, color: '#64748b' }}>{m.hint}</div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* 3. 일별 외국인·기관·개인 수급 & 외인 지분율 추이 */}
+            <div style={{ background: '#0f1929', border: '1px solid #1e2d42', borderRadius: 10, padding: 12 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8, flexWrap: 'wrap', gap: 4 }}>
+                <span style={{ fontSize: 11, fontWeight: 800, color: '#f8fafc' }}>📊 일별 외국인·기관·개인 수급 및 지분율</span>
+                <span style={{ fontSize: 9, color: '#64748b' }}>단위: 주 (KRX 기준)</span>
+              </div>
+              {!(data.dailyTrend || []).length ? (
+                <div style={{ fontSize: 11, color: '#64748b' }}>일별 수급 데이터가 없습니다.</div>
+              ) : (
+                <div style={{ overflowX: 'auto' }}>
+                  <div style={{ display: 'grid', gridTemplateColumns: '76px 68px 1fr 1fr 1fr 56px', gap: '4px 6px', fontSize: 10, minWidth: 460 }}>
+                    <span style={{ color: '#64748b', fontWeight: 700, paddingBottom: 4, borderBottom: '1px solid #1e293b' }}>일자</span>
+                    <span style={{ color: '#64748b', fontWeight: 700, textAlign: 'right', paddingBottom: 4, borderBottom: '1px solid #1e293b' }}>종가</span>
+                    <span style={{ color: FLOW_COL.foreign, fontWeight: 700, textAlign: 'right', paddingBottom: 4, borderBottom: '1px solid #1e293b' }}>외국인</span>
+                    <span style={{ color: FLOW_COL.institution, fontWeight: 700, textAlign: 'right', paddingBottom: 4, borderBottom: '1px solid #1e293b' }}>기관</span>
+                    <span style={{ color: FLOW_COL.individual, fontWeight: 700, textAlign: 'right', paddingBottom: 4, borderBottom: '1px solid #1e293b' }}>개인</span>
+                    <span style={{ color: '#94a3b8', fontWeight: 700, textAlign: 'right', paddingBottom: 4, borderBottom: '1px solid #1e293b' }}>지분율</span>
+                    {data.dailyTrend.map((row) => (
+                      <Fragment key={row.date}>
+                        <span style={{ color: '#94a3b8', padding: '2px 0' }}>{row.date.slice(5)}</span>
+                        <span style={{ textAlign: 'right', padding: '2px 0', color: '#e2e8f0', fontWeight: 600 }}>
+                          {row.closePrice == null ? '--' : row.closePrice.toLocaleString('ko-KR')}
+                        </span>
+                        <span style={{ textAlign: 'right', padding: '2px 0', fontWeight: 800, color: flowColor(row.foreignNet) }}>
+                          {fmtShareNet(row.foreignNet)}
+                        </span>
+                        <span style={{ textAlign: 'right', padding: '2px 0', fontWeight: 700, color: flowColor(row.organNet) }}>
+                          {fmtShareNet(row.organNet)}
+                        </span>
+                        <span style={{ textAlign: 'right', padding: '2px 0', fontWeight: 700, color: flowColor(row.individualNet) }}>
+                          {fmtShareNet(row.individualNet)}
+                        </span>
+                        <span style={{ textAlign: 'right', padding: '2px 0', color: '#cbd5e1' }}>
+                          {row.foreignHoldRatio == null ? '--' : `${row.foreignHoldRatio.toFixed(2)}%`}
+                        </span>
+                      </Fragment>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
 export default function Dashboard() {
   const [stock, setStock] = useState({});
   const [heatUS, setHeatUS] = useState({});
@@ -2075,6 +2485,7 @@ export default function Dashboard() {
   const [wlAdminPin, setWlAdminPin] = useState('');
   const [wlAdminMsg, setWlAdminMsg] = useState('');
   const [watchlistSession, setWatchlistSession] = useState('extended');
+  const [krFlowModalTarget, setKrFlowModalTarget] = useState(null);
   const sessionAutoRef = useRef(false);
   useEffect(() => {
     if (sessionAutoRef.current) return;
@@ -2464,10 +2875,13 @@ export default function Dashboard() {
               <span style={{ fontSize: 9, color: wlAdminMsg.includes('완료') || wlAdminMsg.includes('제거') ? '#34d399' : '#f87171' }}>{wlAdminMsg}</span>
             )}
           </div>
-          <div style={{fontSize:10,fontWeight:800,color:'#ef4444',marginBottom:8}}>🇰🇷 국내</div>
+          <div style={{fontSize:10,fontWeight:800,color:'#ef4444',marginBottom:8,display:'flex',justifyContent:'space-between',alignItems:'center'}}>
+            <span>🇰🇷 국내</span>
+            <span style={{fontSize:9,fontWeight:500,color:'#64748b'}}>종목 클릭 → 외국계 창구 · 실시간 수급 상세</span>
+          </div>
           <WatchlistGrid items={displayWatchlistKr} krw showSession={watchlistSession === 'extended'}
             onDelete={wlAdminPin.trim() ? (item) => removeWatchlistItem(item, 'kr') : undefined}
-            onClick={(t) => window.open(`https://finance.naver.com/item/main.naver?code=${t.code}`, '_blank')} />
+            onClick={(t) => setKrFlowModalTarget({ code: t.code, label: t.label, price: t.price, chg: t.chg })} />
           <div style={{fontSize:10,fontWeight:800,color:'#8b5cf6',margin:'14px 0 8px'}}>🇺🇸 미국</div>
           <WatchlistGrid items={displayWatchlistUs} showSession={watchlistSession === 'extended'}
             onDelete={wlAdminPin.trim() ? (item) => removeWatchlistItem(item, 'us') : undefined}
@@ -2622,6 +3036,11 @@ export default function Dashboard() {
         </div>
 
       </div>
+      <KrStockFlowModal
+        target={krFlowModalTarget}
+        marketFlow={s.investorFlow}
+        onClose={() => setKrFlowModalTarget(null)}
+      />
     </>
   );
 }

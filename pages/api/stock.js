@@ -153,6 +153,17 @@ function parseInvestorTrendItem(item) {
   let hasIndividual = false;
   let hasForeign = false;
   let hasInstitution = false;
+  const sub = {
+    financial: 0,
+    insurance: 0,
+    investmentTrust: 0,
+    privateEquity: 0,
+    bank: 0,
+    otherFinancial: 0,
+    pensionFund: 0,
+    otherCorp: 0,
+  };
+  let hasSub = false;
 
   for (const entry of netAmounts) {
     const code = String(entry?.investorGubun ?? '');
@@ -167,6 +178,17 @@ function parseInvestorTrendItem(item) {
     } else if (INVESTOR_INSTITUTION_CODES.has(code)) {
       institution += val;
       hasInstitution = true;
+      hasSub = true;
+      if (code === '1000') sub.financial += val;
+      else if (code === '2000') sub.insurance += val;
+      else if (code === '3000') sub.investmentTrust += val;
+      else if (code === '3100') sub.privateEquity += val;
+      else if (code === '4000') sub.bank += val;
+      else if (code === '5000') sub.otherFinancial += val;
+      else if (code === '6000' || code === '7000') sub.pensionFund += val;
+    } else if (code === '7100') {
+      sub.otherCorp += val;
+      hasSub = true;
     }
   }
 
@@ -178,6 +200,18 @@ function parseInvestorTrendItem(item) {
     individual: hasIndividual ? Math.round(individual / 1e8) : null,
     foreign: hasForeign ? Math.round(foreign / 1e8) : null,
     institution: hasInstitution ? Math.round(institution / 1e8) : null,
+    instDetail: hasSub
+      ? {
+        financial: Math.round(sub.financial / 1e8),
+        pensionFund: Math.round(sub.pensionFund / 1e8),
+        investmentTrust: Math.round(sub.investmentTrust / 1e8),
+        privateEquity: Math.round(sub.privateEquity / 1e8),
+        insurance: Math.round(sub.insurance / 1e8),
+        bank: Math.round(sub.bank / 1e8),
+        otherFinancial: Math.round(sub.otherFinancial / 1e8),
+        otherCorp: Math.round(sub.otherCorp / 1e8),
+      }
+      : null,
   };
 }
 
@@ -219,6 +253,7 @@ async function fetchInvestorFlowData(sosokOrMarket) {
             individual: parsed.individual,
             foreign: parsed.foreign,
             institution: parsed.institution,
+            instDetail: parsed.instDetail,
           });
         }
       }
